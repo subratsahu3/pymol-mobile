@@ -33,7 +33,8 @@ interface ModelRecord {
 }
 
 export class ViewerController {
-  private viewer: $3Dmol.GLViewer;
+  private viewer: $3Dmol.GLViewer | null = null;
+  private container: HTMLElement;
   private models: ModelRecord[] = [];
   private activeModelIndex = -1;
   private namedSelections = new Map<string, string>();
@@ -44,30 +45,76 @@ export class ViewerController {
   private measureShapes: unknown[] = [];
   private pickedAtoms: AtomLike[] = [];
   private spinning = false;
+  private surfaceGeneration = 0;
   private pickMode: 'inspect' | 'distance' | 'angle' = 'inspect';
   private onPickCallback?: (atom: AtomLike, note?: string) => void;
   private onStateChange?: () => void;
+  private onErrorCallback?: (message: string) => void;
 
   constructor(
     container: HTMLElement,
     callbacks?: {
       onPick?: (atom: AtomLike, note?: string) => void;
       onStateChange?: () => void;
+      onError?: (message: string) => void;
     }
   ) {
+    this.container = container;
     this.onPickCallback = callbacks?.onPick;
     this.onStateChange = callbacks?.onStateChange;
+    this.onErrorCallback = callbacks?.onError;
 
-    this.viewer = $3Dmol.createViewer(container, {
+    this.initViewer();
+  }
+
+  private initViewer(): void {
+    const created = $3Dmol.createViewer(this.container, {
       backgroundColor: '#0b101b',
       antialias: true,
       disableFog: false
     });
+    if (!created) {
+      this.viewer = null;
+      throw new Error('WebGL context could not be initialized on this device.');
+    }
+    this.viewer = created;
+
+    const canvas = this.container.querySelector('canvas');
+    if (canvas) {
+      canvas.addEventListener('webglcontextlost', (ev) => {
+        ev.preventDefault();
+        this.onErrorCallback?.('WebGL graphics context lost — waiting for GPU restore…');
+      });
+      canvas.addEventListener('webglcontextrestored', () => {
+        this.viewer?.resize();
+        this.viewer?.render();
+        this.onErrorCallback?.('Graphics context restored.');
+      });
+    }
+  }
+
+  private requireViewer(): $3Dmol.GLViewer {
+    if (!this.viewer) {
+      this.initViewer();
+    }
+    if (!this.viewer) {
+      throw new Error('WebGL renderer is unavailable.');
+    }
+    return this.viewer;
+  }
+
+  public isReady(): boolean {
+    return this.viewer !== null;
   }
 
   public resize(): void {
-    this.viewer.resize();
-    this.viewer.render();
+    if (!this.viewer) return;
+    try {
+      this.viewer.resize();
+      this.viewer.render();
+    } catch {
+      // Ignore transient resize during teardown/context loss
+    }
   }
 
   public setPickMode(mode: 'inspect' | 'distance' | 'angle'): void {
@@ -134,15 +181,33 @@ export class ViewerController {
   }): LoadedModelInfo {
     const { id, name, source, format, data, replace = true } = params;
 
+    const viewer = this.requireViewer();
+
     if (replace) {
       this.clearAll(false);
     }
 
-    const glModel = this.viewer.addModel(data, format, { keepH: true });
+    const glModel = viewer.addModel(data, format, { keepH: true });
     const atoms = (glModel.selectedAtoms({}) ?? []) as AtomLike[];
     if (atoms.length === 0) {
-      this.viewer.removeModel(glModel);
+      viewer.removeModel(glModel);
       throw new Error(`No atoms could be parsed from "${name}" (${format.toUpperCase()}).`);
+    }
+
+    // Sanitize duplicate or self-referential bonds so 3Dmol double-bond renderer never hits null getGoodCross()
+    for (const rawAtom of atoms as Array<{ index?: number; bonds?: number[]; bondOrder?: number[] }>) {
+      if (!Array.isArray(rawAtom.bonds)) continue;
+      const seen = new Map<number, number>();
+      const orders = Array.isArray(rawAtom.bondOrder) ? rawAtom.bondOrder : [];
+      for (let i = 0; i < rawAtom.bonds.length; i++) {
+        const targetIdx = rawAtom.bonds[i];
+        if (targetIdx === rawAtom.index || targetIdx === undefined || targetIdx < 0) continue;
+        const order = orders[i] ?? 1;
+        const prev = seen.get(targetIdx) ?? 0;
+        if (order > prev) seen.set(targetIdx, order);
+      }
+      rawAtom.bonds = Array.from(seen.keys());
+      rawAtom.bondOrder = Array.from(seen.values());
     }
 
     const stats = computeStructureStats(atoms);
@@ -178,8 +243,8 @@ export class ViewerController {
 
     this.applyDefaultView(record);
     this.bindAtomClicks();
-    this.viewer.zoomTo({}, 400);
-    this.viewer.render();
+    viewer.zoomTo({}, 400);
+    viewer.render();
     this.onStateChange?.();
     return info;
   }
@@ -198,7 +263,7 @@ export class ViewerController {
   }
 
   private bindAtomClicks(): void {
-    this.viewer.setClickable({}, true, (atom: unknown) => {
+    this.viewer?.setClickable({}, true, (atom: unknown) => {
       const a = atom as AtomLike;
       if (!a) return;
       this.handleAtomPick(a);
@@ -253,7 +318,8 @@ export class ViewerController {
     value: number,
     kind: 'distance' | 'angle'
   ): void {
-    const line = this.viewer.addCylinder({
+    const viewer = this.requireViewer();
+    const line = viewer.addCylinder({
       start: p1,
       end: p2,
       radius: 0.06,
@@ -263,7 +329,7 @@ export class ViewerController {
       toCap: 1
     });
     const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2, z: (p1.z + p2.z) / 2 };
-    const lbl = this.viewer.addLabel(badge, {
+    const lbl = viewer.addLabel(badge, {
       position: mid,
       backgroundColor: '#0f172a',
       backgroundOpacity: 0.85,
@@ -279,7 +345,7 @@ export class ViewerController {
       unit: 'Å',
       points: [p1, p2]
     });
-    this.viewer.render();
+    viewer.render();
     this.onStateChange?.();
   }
 
@@ -291,9 +357,10 @@ export class ViewerController {
     label: string,
     value: number
   ): void {
-    const l1 = this.viewer.addCylinder({ start: p1, end: p2, radius: 0.05, dashed: true, color: '#34d399' });
-    const l2 = this.viewer.addCylinder({ start: p2, end: p3, radius: 0.05, dashed: true, color: '#34d399' });
-    const lbl = this.viewer.addLabel(badge, {
+    const viewer = this.requireViewer();
+    const l1 = viewer.addCylinder({ start: p1, end: p2, radius: 0.05, dashed: true, color: '#34d399' });
+    const l2 = viewer.addCylinder({ start: p2, end: p3, radius: 0.05, dashed: true, color: '#34d399' });
+    const lbl = viewer.addLabel(badge, {
       position: p2,
       backgroundColor: '#0f172a',
       backgroundOpacity: 0.85,
@@ -309,20 +376,21 @@ export class ViewerController {
       unit: '°',
       points: [p1, p2, p3]
     });
-    this.viewer.render();
+    viewer.render();
     this.onStateChange?.();
   }
 
   public clearMeasurements(): void {
+    const viewer = this.viewer;
+    if (!viewer) return;
     for (const shape of this.measureShapes) {
       try {
-        // Shapes may be GLShape or Label
-        this.viewer.removeShape(shape as $3Dmol.GLShape);
+        viewer.removeShape(shape as $3Dmol.GLShape);
       } catch {
         // ignore
       }
       try {
-        this.viewer.removeLabel(shape as $3Dmol.Label);
+        viewer.removeLabel(shape as $3Dmol.Label);
       } catch {
         // ignore
       }
@@ -330,7 +398,7 @@ export class ViewerController {
     this.measureShapes = [];
     this.measurements = [];
     this.pickedAtoms = [];
-    this.viewer.render();
+    viewer.render();
     this.onStateChange?.();
   }
 
@@ -393,19 +461,33 @@ export class ViewerController {
   }
 
   public showRepresentation(rep: RepresentationType | 'all', selection = 'all', replaceExisting = false): void {
+    const viewer = this.requireViewer();
     const record = this.models[this.activeModelIndex];
     if (!record) throw new Error('No molecule loaded.');
 
     const sel = this.selectionSpecForModel(record, selection);
 
     if (rep === 'surface') {
-      this.viewer.addSurface(
+      const gen = ++this.surfaceGeneration;
+      const surfResult = viewer.addSurface(
         $3Dmol.SurfaceType.VDW,
         { opacity: 0.78, ...this.resolveColorSpec(record.lastColor) },
         sel
-      );
+      ) as Promise<unknown> | undefined;
+      if (surfResult && typeof (surfResult as Promise<unknown>).then === 'function') {
+        void (surfResult as Promise<unknown>)
+          .then(() => {
+            if (gen !== this.surfaceGeneration) {
+              viewer.removeAllSurfaces();
+            }
+            viewer.render();
+          })
+          .catch(() => {
+            this.onErrorCallback?.('Surface generation skipped for this structure.');
+          });
+      }
       record.activeReps.add('surface');
-      this.viewer.render();
+      viewer.render();
       this.onStateChange?.();
       return;
     }
@@ -426,7 +508,8 @@ export class ViewerController {
     } else {
       const style = this.buildStyleObject(rep, record.lastColor);
       if (replaceExisting) {
-        this.viewer.removeAllSurfaces();
+        this.surfaceGeneration++;
+        viewer.removeAllSurfaces();
         record.glModel.setStyle(sel, style);
         if (selection.trim().toLowerCase() === 'all') {
           record.activeReps = new Set([rep]);
@@ -437,7 +520,7 @@ export class ViewerController {
       }
     }
 
-    this.viewer.render();
+    viewer.render();
     this.onStateChange?.();
   }
 
@@ -445,31 +528,34 @@ export class ViewerController {
     target: RepresentationType | 'everything' | 'labels' | 'waters' | 'hetatm',
     selection = 'all'
   ): void {
+    const viewer = this.requireViewer();
     const record = this.models[this.activeModelIndex];
     if (!record) throw new Error('No molecule loaded.');
 
     if (target === 'labels') {
-      this.viewer.removeAllLabels();
-      this.viewer.render();
+      viewer.removeAllLabels();
+      viewer.render();
       return;
     }
 
     if (target === 'surface') {
-      this.viewer.removeAllSurfaces();
+      this.surfaceGeneration++;
+      viewer.removeAllSurfaces();
       record.activeReps.delete('surface');
-      this.viewer.render();
+      viewer.render();
       this.onStateChange?.();
       return;
     }
 
     if (target === 'everything') {
       const sel = this.selectionSpecForModel(record, selection);
-      this.viewer.removeAllSurfaces();
+      this.surfaceGeneration++;
+      viewer.removeAllSurfaces();
       record.glModel.setStyle(sel, {});
       if (selection.trim().toLowerCase() === 'all') {
         record.activeReps.clear();
       }
-      this.viewer.render();
+      viewer.render();
       this.onStateChange?.();
       return;
     }
@@ -477,14 +563,14 @@ export class ViewerController {
     if (target === 'waters') {
       const sel = this.selectionSpecForModel(record, 'water');
       record.glModel.setStyle(sel, {});
-      this.viewer.render();
+      viewer.render();
       return;
     }
 
     if (target === 'hetatm') {
       const sel = this.selectionSpecForModel(record, 'hetatm');
       record.glModel.setStyle(sel, {});
-      this.viewer.render();
+      viewer.render();
       return;
     }
 
@@ -497,11 +583,12 @@ export class ViewerController {
         record.glModel.setStyle(sel, this.buildStyleObject(remaining, record.lastColor), true);
       }
     }
-    this.viewer.render();
+    viewer.render();
     this.onStateChange?.();
   }
 
   public colorSelection(color: ColorScheme, selection = 'all'): void {
+    const viewer = this.requireViewer();
     const record = this.models[this.activeModelIndex];
     if (!record) throw new Error('No molecule loaded.');
 
@@ -516,7 +603,7 @@ export class ViewerController {
     }
 
     record.glModel.setStyle(sel, combinedStyle as $3Dmol.AtomStyleSpec);
-    this.viewer.render();
+    viewer.render();
     this.onStateChange?.();
   }
 
@@ -530,19 +617,21 @@ export class ViewerController {
   }
 
   public zoomTo(selection = 'all'): void {
+    const viewer = this.viewer;
     const record = this.models[this.activeModelIndex];
-    if (!record) return;
+    if (!viewer || !record) return;
     const sel = this.selectionSpecForModel(record, selection);
-    this.viewer.zoomTo(sel, 400);
-    this.viewer.render();
+    viewer.zoomTo(sel, 400);
+    viewer.render();
   }
 
   public centerOn(selection = 'all'): void {
+    const viewer = this.viewer;
     const record = this.models[this.activeModelIndex];
-    if (!record) return;
+    if (!viewer || !record) return;
     const sel = this.selectionSpecForModel(record, selection);
-    this.viewer.center(sel, 350);
-    this.viewer.render();
+    viewer.center(sel, 350);
+    viewer.render();
   }
 
   public measureBetweenSelections(sel1: string, sel2: string): MeasurementResult {
@@ -561,13 +650,14 @@ export class ViewerController {
   }
 
   public toggleHBonds(enabled?: boolean, cutoff = 3.5): HBondResult[] {
+    const viewer = this.requireViewer();
     const record = this.models[this.activeModelIndex];
     if (!record) throw new Error('No molecule loaded.');
 
     const next = enabled ?? !this.hbondsVisible;
     for (const shape of this.hbondShapes) {
       try {
-        this.viewer.removeShape(shape as $3Dmol.GLShape);
+        viewer.removeShape(shape as $3Dmol.GLShape);
       } catch {
         // ignore
       }
@@ -577,14 +667,14 @@ export class ViewerController {
 
     if (!next) {
       this.hbonds = [];
-      this.viewer.render();
+      viewer.render();
       this.onStateChange?.();
       return [];
     }
 
     this.hbonds = detectHydrogenBonds(record.atoms, cutoff);
     for (const hb of this.hbonds) {
-      const cyl = this.viewer.addCylinder({
+      const cyl = viewer.addCylinder({
         start: hb.from,
         end: hb.to,
         radius: 0.05,
@@ -593,7 +683,7 @@ export class ViewerController {
       });
       this.hbondShapes.push(cyl);
     }
-    this.viewer.render();
+    viewer.render();
     this.onStateChange?.();
     return this.hbonds;
   }
@@ -603,12 +693,13 @@ export class ViewerController {
   }
 
   public labelSelection(selection: string, mode: 'resi' | 'resn' | 'atom' | 'clear'): number {
+    const viewer = this.requireViewer();
     const record = this.models[this.activeModelIndex];
     if (!record) throw new Error('No molecule loaded.');
 
     if (mode === 'clear') {
-      this.viewer.removeAllLabels();
-      this.viewer.render();
+      viewer.removeAllLabels();
+      viewer.render();
       return 0;
     }
 
@@ -628,7 +719,7 @@ export class ViewerController {
           : mode === 'resn'
           ? `${atom.resn ?? ''}${atom.resi ?? ''}`
           : `${atom.atom ?? ''}`;
-      this.viewer.addLabel(text, {
+      viewer.addLabel(text, {
         position: { x: atom.x ?? 0, y: atom.y ?? 0, z: atom.z ?? 0 },
         backgroundColor: '#0f172a',
         backgroundOpacity: 0.78,
@@ -639,11 +730,12 @@ export class ViewerController {
       if (count >= 45) break;
     }
 
-    this.viewer.render();
+    viewer.render();
     return count;
   }
 
   public alignModels(mobileName: string, targetName: string): AlignmentResult {
+    const viewer = this.requireViewer();
     const findIdx = (q: string) =>
       this.models.findIndex(
         (m) => m.info.id.toLowerCase() === q.toLowerCase() || m.info.name.toLowerCase() === q.toLowerCase()
@@ -666,8 +758,8 @@ export class ViewerController {
       a.z = p.z;
     }
 
-    this.viewer.zoomTo({}, 400);
-    this.viewer.render();
+    viewer.zoomTo({}, 400);
+    viewer.render();
     return {
       mobileName: mobile.info.name,
       targetName: target.info.name,
@@ -677,27 +769,31 @@ export class ViewerController {
   }
 
   public setBackgroundColor(color: string): void {
-    this.viewer.setBackgroundColor(color, 1);
-    this.viewer.render();
+    const viewer = this.requireViewer();
+    viewer.setBackgroundColor(color, 1);
+    viewer.render();
   }
 
   public toggleSpin(force?: boolean): boolean {
+    const viewer = this.requireViewer();
     this.spinning = force ?? !this.spinning;
     if (this.spinning) {
-      this.viewer.spin('y', 0.65);
+      viewer.spin('y', 0.65);
     } else {
-      this.viewer.spin(false);
+      viewer.spin(false);
     }
     this.onStateChange?.();
     return this.spinning;
   }
 
   public exportPngDataUri(): string {
-    this.viewer.render();
-    return this.viewer.pngURI();
+    const viewer = this.requireViewer();
+    viewer.render();
+    return viewer.pngURI();
   }
 
   public deleteModel(target: string): void {
+    const viewer = this.requireViewer();
     if (target.toLowerCase() === 'all') {
       this.clearAll(true);
       return;
@@ -709,17 +805,21 @@ export class ViewerController {
       throw new Error(`Model "${target}" not found.`);
     }
     const [removed] = this.models.splice(idx, 1);
-    this.viewer.removeModel(removed.glModel);
+    viewer.removeModel(removed.glModel);
     this.activeModelIndex = this.models.length - 1;
-    this.viewer.render();
+    viewer.render();
     this.onStateChange?.();
   }
 
   public clearAll(notify = true): void {
-    this.viewer.removeAllModels();
-    this.viewer.removeAllSurfaces();
-    this.viewer.removeAllLabels();
-    this.viewer.removeAllShapes();
+    this.surfaceGeneration++;
+    const viewer = this.viewer;
+    if (viewer) {
+      viewer.removeAllModels();
+      viewer.removeAllSurfaces();
+      viewer.removeAllLabels();
+      viewer.removeAllShapes();
+    }
     this.models = [];
     this.activeModelIndex = -1;
     this.namedSelections.clear();
@@ -730,7 +830,7 @@ export class ViewerController {
     this.measureShapes = [];
     this.pickedAtoms = [];
     if (notify) {
-      this.viewer.render();
+      viewer?.render();
       this.onStateChange?.();
     }
   }

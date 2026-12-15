@@ -210,15 +210,29 @@ export function mountApp(root: HTMLElement): void {
     cliLog.scrollTop = cliLog.scrollHeight;
   }
 
-  const controller = new ViewerController(viewportEl, {
-    onPick: (_atom, note) => {
-      if (note) {
-        pickBadge.textContent = note;
-        pickBadge.classList.add('visible');
+  let controller: ViewerController;
+  try {
+    controller = new ViewerController(viewportEl, {
+      onPick: (_atom, note) => {
+        if (note) {
+          pickBadge.textContent = note;
+          pickBadge.classList.add('visible');
+        }
+      },
+      onStateChange: () => syncUI(),
+      onError: (msg) => {
+        showToast(msg, 'error');
+        appendCli(msg, 'err');
       }
-    },
-    onStateChange: () => syncUI()
-  });
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '3D WebGL renderer failed to start.';
+    hudTitle.textContent = 'MolPocket';
+    hudMeta.textContent = 'WebGL unavailable';
+    showToast(msg, 'error');
+    appendCli(msg, 'err');
+    return;
+  }
 
   function syncUI(): void {
     const active = controller.getActiveModel();
@@ -637,13 +651,19 @@ export function mountApp(root: HTMLElement): void {
   window.addEventListener('resize', () => controller.resize());
 
   // Boot with offline Trp-Cage mini-protein so app is immediately interactive with zero network errors
-  const starter = BUNDLED_SAMPLES.peptide;
-  controller.loadStructure({
-    id: starter.id,
-    name: starter.name,
-    source: 'Offline Bundle',
-    format: starter.format,
-    data: starter.data,
-    replace: true
-  });
+  try {
+    const starter = BUNDLED_SAMPLES.peptide;
+    controller.loadStructure({
+      id: starter.id,
+      name: starter.name,
+      source: 'Offline Bundle',
+      format: starter.format,
+      data: starter.data,
+      replace: true
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to load starter molecule.';
+    showToast(msg, 'error');
+    appendCli(msg, 'err');
+  }
 }

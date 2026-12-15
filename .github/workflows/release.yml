@@ -40,6 +40,8 @@ jobs:
           name: web-dist
           path: dist/
       - uses: actions/configure-pages@v5
+        with:
+          enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist/
@@ -73,10 +75,11 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../MolPocket-Android-debug.apk
       - uses: actions/upload-artifact@v4
         with:
           name: MolPocket-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: MolPocket-Android-debug.apk
 
   build-ios-ipa:
     needs: verify-and-build-web
@@ -99,11 +102,53 @@ jobs:
       - name: Build Unsigned iOS IPA
         run: |
           cd ios/App
-          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build SYMROOT="$PWD/build"
+          if [ -f "App.xcworkspace/contents.xcworkspacedata" ]; then
+            xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGN_REQUIRED=NO CODE_SIGN_IDENTITY="" build SYMROOT="$PWD/build"
+          else
+            xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGN_REQUIRED=NO CODE_SIGN_IDENTITY="" build SYMROOT="$PWD/build"
+          fi
           mkdir -p Payload
           cp -R build/Release-iphoneos/App.app Payload/
-          zip -qr MolPocket-ios-unsigned.ipa Payload
+          zip -qr ../../MolPocket-iOS-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
           name: MolPocket-iOS-IPA
-          path: ios/App/MolPocket-ios-unsigned.ipa
+          path: MolPocket-iOS-unsigned.ipa
+
+  publish-github-release:
+    needs: [deploy-pwa-pages, build-android-apk, build-ios-ipa]
+    if: always() && needs.verify-and-build-web.result == 'success' && needs.build-android-apk.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+      - name: Package Web PWA & Publish Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0.0"
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+          fi
+          (cd release-artifacts/web-dist && zip -qr ../MolPocket-Web-PWA.zip .)
+          FILES=("release-artifacts/MolPocket-Web-PWA.zip")
+          if [ -f "release-artifacts/MolPocket-Android-APK/MolPocket-Android-debug.apk" ]; then
+            FILES+=("release-artifacts/MolPocket-Android-APK/MolPocket-Android-debug.apk")
+          fi
+          if [ -f "release-artifacts/MolPocket-iOS-IPA/MolPocket-iOS-unsigned.ipa" ]; then
+            FILES+=("release-artifacts/MolPocket-iOS-IPA/MolPocket-iOS-unsigned.ipa")
+          fi
+          NOTES="Live PWA: https://subratsahu3.github.io/pymol-mobile/
+
+Includes:
+- **MolPocket-Android-debug.apk** (Install directly on Android)
+- **MolPocket-iOS-unsigned.ipa** (Sideload via AltStore / Sideloadly / Xcode)
+- **MolPocket-Web-PWA.zip** (Self-hostable static bundle)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+            gh release edit "$TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" "${FILES[@]}" --title "MolPocket $TAG (Android, iOS & PWA)" --notes "$NOTES"
+          fi

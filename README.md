@@ -1,5 +1,8 @@
 # MolPocket — Lightweight Mobile PyMOL (Android, iOS & PWA)
 
+**Live Webpage:** https://subratsahu3.github.io/pymol-mobile/  
+**Releases (Android APK / iOS IPA / Web Zip):** https://github.com/subratsahu3/pymol-mobile/releases/latest
+
 A fast, lightweight (<5 MB) PyMOL-inspired molecular viewer, CLI console, and structural analysis app designed for **Android**, **iOS**, and **Mobile Web (PWA)**.
 
 ## Combined Capabilities

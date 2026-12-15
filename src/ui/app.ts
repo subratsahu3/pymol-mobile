@@ -19,6 +19,7 @@ export function mountApp(root: HTMLElement): void {
             <span class="model-meta" id="hud-meta">Loading…</span>
           </div>
           <div class="hud-actions">
+            <button class="icon-btn" id="btn-app-modal" title="Download Android / iOS / Install Web App">⬇ App</button>
             <button class="icon-btn" id="btn-spin" title="Toggle Spin">⟳</button>
             <button class="icon-btn" id="btn-zoom" title="Reset Zoom">⌖</button>
             <button class="icon-btn" id="btn-png" title="Save PNG">📷</button>
@@ -28,6 +29,57 @@ export function mountApp(root: HTMLElement): void {
 
         <div class="pick-badge" id="pick-badge"></div>
         <div class="toast" id="toast"></div>
+      </div>
+
+      <div class="modal-backdrop" id="app-modal" role="dialog" aria-modal="true" aria-labelledby="app-modal-title">
+        <div class="modal-card">
+          <div class="modal-head">
+            <div>
+              <h2 class="modal-title" id="app-modal-title">MolPocket — Mobile PyMOL</h2>
+              <p class="modal-sub">Lightweight 3D molecular viewer, PyMOL CLI, and analyzer for Android, iOS &amp; Web.</p>
+            </div>
+            <button class="icon-btn" id="btn-modal-close" aria-label="Close">✕</button>
+          </div>
+
+          <div class="dl-grid">
+            <button class="dl-card" id="btn-pwa-install" style="cursor:pointer;text-align:left;">
+              <div>
+                <strong>Install Web App (PWA)</strong>
+                <span id="pwa-install-hint">Android Chrome: Install • iOS Safari: Share → Add to Home Screen</span>
+              </div>
+              <span class="dl-tag">WEB / PWA</span>
+            </button>
+            <a class="dl-card" href="https://github.com/subratsahu3/pymol-mobile/releases/latest/download/MolPocket-Android-debug.apk" target="_blank" rel="noopener">
+              <div>
+                <strong>Android APK (~3.8 MB)</strong>
+                <span>Direct APK download from GitHub Releases</span>
+              </div>
+              <span class="dl-tag">ANDROID</span>
+            </a>
+            <a class="dl-card" href="https://github.com/subratsahu3/pymol-mobile/releases/latest/download/MolPocket-iOS-unsigned.ipa" target="_blank" rel="noopener">
+              <div>
+                <strong>iOS IPA (~0.9 MB)</strong>
+                <span>Unsigned IPA for AltStore / Sideloadly / Xcode</span>
+              </div>
+              <span class="dl-tag">iOS</span>
+            </a>
+            <a class="dl-card" href="https://github.com/subratsahu3/pymol-mobile" target="_blank" rel="noopener">
+              <div>
+                <strong>Source Code &amp; Releases</strong>
+                <span>github.com/subratsahu3/pymol-mobile</span>
+              </div>
+              <span class="dl-tag">GITHUB</span>
+            </a>
+          </div>
+
+          <div>
+            <div class="section-label">Touch &amp; CLI Quick Guide</div>
+            <p class="modal-sub">
+              1-finger drag rotates • Pinch zooms • 2-finger drag pans • Tap any atom to inspect or measure.
+              CLI examples: <code>fetch 4HHB</code>, <code>show sticks, hetatm</code>, <code>color hydrophobic, protein</code>, <code>hbonds on</code>.
+            </p>
+          </div>
+        </div>
       </div>
 
       <aside class="bottom-dock" id="bottom-dock">
@@ -192,6 +244,14 @@ export function mountApp(root: HTMLElement): void {
 
   let toastTimer: number | undefined;
   let darkBg = true;
+  let deferredInstallPrompt: { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> } | null = null;
+
+  window.addEventListener('beforeinstallprompt', (e: Event) => {
+    e.preventDefault();
+    deferredInstallPrompt = e as unknown as { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
+    const hint = root.querySelector<HTMLElement>('#pwa-install-hint');
+    if (hint) hint.textContent = 'Ready to install directly to your home screen';
+  });
 
   function showToast(msg: string, tone: 'info' | 'success' | 'error' = 'info'): void {
     toastEl.textContent = msg;
@@ -494,7 +554,23 @@ export function mountApp(root: HTMLElement): void {
     window.setTimeout(() => controller.resize(), 60);
   });
 
-  // Top HUD buttons
+  // Top HUD buttons & App/Releases modal
+  const appModal = root.querySelector<HTMLElement>('#app-modal')!;
+  root.querySelector('#btn-app-modal')?.addEventListener('click', () => appModal.classList.add('open'));
+  root.querySelector('#btn-modal-close')?.addEventListener('click', () => appModal.classList.remove('open'));
+  appModal.addEventListener('click', (e) => {
+    if (e.target === appModal) appModal.classList.remove('open');
+  });
+  root.querySelector('#btn-pwa-install')?.addEventListener('click', async () => {
+    if (deferredInstallPrompt) {
+      await deferredInstallPrompt.prompt();
+      deferredInstallPrompt = null;
+      appModal.classList.remove('open');
+    } else {
+      showToast('Use browser menu → Add to Home Screen / Install App', 'info');
+    }
+  });
+
   root.querySelector('#btn-spin')?.addEventListener('click', () => controller.toggleSpin());
   root.querySelector('#btn-zoom')?.addEventListener('click', () => controller.zoomTo('all'));
   root.querySelector('#btn-png')?.addEventListener('click', triggerPngDownload);

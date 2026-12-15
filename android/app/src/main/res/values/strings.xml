@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MolPocket</string>
+    <string name="title_activity_main">MolPocket</string>
+    <string name="package_name">io.molpocket.pymol</string>
+    <string name="custom_url_scheme">io.molpocket.pymol</string>
+</resources>

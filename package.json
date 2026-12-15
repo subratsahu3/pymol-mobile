@@ -1,0 +1,26 @@
+{
+  "name": "molpocket-pymol-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lightweight PyMOL-inspired molecular viewer, CLI, and analysis suite for Android, iOS, and PWA",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts",
+    "cap:sync": "npm run build && npx cap sync"
+  },
+  "dependencies": {
+    "3dmol": "^2.4.2",
+    "@capacitor/core": "^6.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/cli": "^6.2.0",
+    "@capacitor/ios": "^6.2.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}

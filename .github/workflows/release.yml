@@ -116,7 +116,7 @@ jobs:
           path: MolPocket-iOS-unsigned.ipa
 
   publish-github-release:
-    needs: [deploy-pwa-pages, build-android-apk, build-ios-ipa]
+    needs: [verify-and-build-web, deploy-pwa-pages, build-android-apk, build-ios-ipa]
     if: always() && needs.verify-and-build-web.result == 'success' && needs.build-android-apk.result == 'success'
     runs-on: ubuntu-latest
     steps:
@@ -150,5 +150,5 @@ Includes:
             gh release upload "$TAG" "${FILES[@]}" --clobber
             gh release edit "$TAG" --notes "$NOTES"
           else
-            gh release create "$TAG" "${FILES[@]}" --title "MolPocket $TAG (Android, iOS & PWA)" --notes "$NOTES"
+            gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" --title "MolPocket $TAG (Android, iOS & PWA)" --notes "$NOTES"
           fi

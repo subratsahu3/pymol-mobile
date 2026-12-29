@@ -51,7 +51,7 @@ jobs:
           path: dist/
       - run: sleep 10
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
 
   build-android-apk:
     needs: verify-and-build-web

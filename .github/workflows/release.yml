@@ -22,7 +22,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: web-dist
           path: dist/
@@ -82,7 +82,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk ../MolPocket-Android-debug.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: MolPocket-Android-APK
           path: MolPocket-Android-debug.apk
@@ -117,7 +117,7 @@ jobs:
           mkdir -p Payload
           cp -R build/Release-iphoneos/App.app Payload/
           zip -qr ../../MolPocket-iOS-unsigned.ipa Payload
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: MolPocket-iOS-IPA
           path: MolPocket-iOS-unsigned.ipa

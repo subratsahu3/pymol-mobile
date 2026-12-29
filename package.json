@@ -19,7 +19,7 @@
   "devDependencies": {
     "@capacitor/android": "^6.2.0",
     "@capacitor/cli": "^6.2.0",
-    "@capacitor/ios": "^6.2.0",
+    "@capacitor/ios": "^9.2.1",
     "typescript": "^5.7.2",
     "vite": "^6.0.5"
   }

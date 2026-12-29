@@ -13,7 +13,7 @@
     "cap:sync": "npm run build && npx cap sync"
   },
   "dependencies": {
-    "3dmol": "^2.4.2",
+    "3dmol": "^3.0.0",
     "@capacitor/core": "^6.2.0"
   },
   "devDependencies": {
